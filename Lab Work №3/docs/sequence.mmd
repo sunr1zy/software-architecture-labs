@@ -1,0 +1,93 @@
+sequenceDiagram
+    autonumber
+    actor T as Арендатор
+    participant TG as Telegram Bot API
+    box rgb(232,241,252) Bot Backend
+        participant H as [1] Telegram Handlers
+        participant S as [2] MeterReadingService
+        participant D as [3] BillingCalculator<br/>(ReadingValidator, BillingCalculator)
+        participant O as [4] OcrClient
+        participant F as [5] FileStorageAdapter
+        participant R as [6] Repositories
+        participant P as [7] EventPublisher
+    end
+    participant OCR as Сервис распознавания
+    participant S3 as File Storage (S3)
+    participant DB as Main DB (PostgreSQL)
+    participant MQ as Message Broker (RabbitMQ)
+
+    Note over T,MQ: Запрос 1 — арендатор присылает фото счётчика (FSM: waiting_photo)
+    T->>TG: фото счётчика
+    TG->>H: POST /webhook Update(message.photo)
+    H->>TG: bot.download(photo[-1]) → getFile(file_id)
+    TG-->>H: bytes
+    H->>S: recognize_photo(RecognizePhotoCommand(tenant_id, meter_id, photo))
+    S->>R: get_for_tenant(meter_id, tenant_id)
+    R->>DB: SELECT meters ⋈ properties ⋈ contracts(active) ⋈ contract_tenants
+    DB-->>R: строка счётчика
+    R-->>S: MeterInfo(meter_id, property_id, contract_id, landlord_id, title, tariff)
+    S->>F: put(key, photo, "image/jpeg")
+    F->>S3: PutObject(Bucket, Key, ServerSideEncryption="aws:kms")
+    S3-->>F: 200 OK
+    F-->>S: key
+    S->>O: recognize(photo)
+    O->>OCR: POST /recognize (image, timeout 5 с)
+    OCR-->>O: {value, confidence}
+    O-->>S: RecognitionResult(value, confidence)
+    alt confidence < 0.8 или value = None
+        S-->>H: NeedsManualInput(photo_key, confidence)
+        H->>TG: sendMessage("Не получилось распознать, введите число")
+        TG-->>T: просьба ввести показание вручную
+    else распознано уверенно
+        S-->>H: PhotoRecognized(value, confidence, photo_key)
+        H->>TG: sendMessage("Распознано: 135.42. Верно?", [Верно] [Исправить])
+        TG-->>T: значение и кнопки
+    end
+
+    Note over T,MQ: Запрос 2 — арендатор нажимает «Верно» (или вводит число вручную)
+    T->>TG: нажатие «Верно»
+    TG->>H: POST /webhook Update(callback_query "mr:1")
+    H->>S: submit_reading(SubmitReadingCommand(tenant_id, meter_id, value, source, photo_key, confidence))
+    S->>R: get_for_tenant(meter_id, tenant_id)
+    R->>DB: SELECT … (как в шаге 6)
+    DB-->>R: строка счётчика
+    R-->>S: MeterInfo
+    S->>R: history(meter_id, before=period, depth=6)
+    R->>DB: SELECT value, consumption FROM meter_readings WHERE period < :period ORDER BY period DESC LIMIT 6
+    DB-->>R: строки истории
+    R-->>S: ReadingHistory(previous, recent_consumptions)
+    S->>D: validate(value, history)
+    D-->>S: ValidationResult(violations)
+    alt rejected — показание меньше предыдущего
+        S-->>H: raise ReadingRejected(violations)
+        H->>TG: sendMessage("Показание не принято: меньше предыдущего (12300)")
+        TG-->>T: просьба проверить число
+    else принято (возможно, с пометкой «аномалия»)
+        S->>D: charge(previous, value, tariff)
+        D-->>S: Charge(consumption, amount)
+        S->>R: add(NewReading(meter_id, contract_id, period, value, consumption, amount, source, is_anomaly, …))
+        R->>DB: INSERT files + INSERT meter_readings … ON CONFLICT (meter_id, period) DO UPDATE
+        DB-->>R: reading_id
+        R-->>S: reading_id
+        S->>R: count_without_reading(property_id, period)
+        R->>DB: SELECT count(*) FROM meters WHERE NOT EXISTS (показание за период)
+        DB-->>R: n
+        R-->>S: n
+        opt n = 0 — переданы все счётчики объекта
+            S->>R: complete_meter_readings(contract_id, period)
+            R->>DB: UPDATE obligations SET status = 'done' | 'done_late'
+            DB-->>R: rowcount = 1
+            R-->>S: True
+        end
+        S->>R: commit()
+        R->>DB: COMMIT
+        DB-->>R: OK
+        R-->>S: None
+        S->>P: publish(ReadingAcceptedEvent(landlord_id, …, is_anomaly, obligation_completed))
+        P->>MQ: basic.publish(routing_key="notifications", persistent)
+        MQ-->>P: ack
+        P-->>S: None
+        S-->>H: ReadingAccepted(value, consumption, amount, is_anomaly, obligation_completed)
+        H->>TG: sendMessage("✅ принято. Расход 5.42, к оплате 276.04 ₽")
+        TG-->>T: итог по счётчику
+    end

@@ -1,0 +1,23 @@
+test_consumption_and_amount_rounded_to_kopecks ... ok
+test_first_reading_has_no_consumption ... ok
+test_less_than_previous_is_rejected ... ok
+test_new_rule_plugs_in_without_changing_validator
+OCP: добавили правило — ReadingValidator не трогали. ... ok
+test_normal_value_passes ... ok
+test_spike_is_accepted_but_flagged ... ok
+test_spike_needs_enough_history ... ok
+test_any_recognizer_with_same_contract_fits
+LSP: распознаватель, который «ничего не умеет», не ломает сервис. ... ok
+test_confident_photo_is_proposed_and_stored ... ok
+test_low_confidence_asks_manual_input ... ok
+test_happy_path_saves_charges_and_notifies ... ok
+test_obligation_closed_when_last_meter_submitted ... ok
+test_resubmission_in_same_period_replaces_value ... ok
+test_spike_is_saved_with_anomaly_flag ... ok
+test_stranger_cannot_submit ... ok
+test_value_below_previous_is_rejected_and_nothing_saved ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.021s
+
+OK

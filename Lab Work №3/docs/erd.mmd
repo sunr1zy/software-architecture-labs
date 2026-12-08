@@ -1,0 +1,108 @@
+erDiagram
+    users ||--o{ properties : "сдаёт (landlord_id)"
+    users ||--o{ contract_tenants : "снимает (tenant_id)"
+    contracts ||--o{ contract_tenants : "арендаторы"
+    properties ||--o{ contracts : "сдаётся по"
+    contracts ||--o{ invitations : "приглашения"
+    properties ||--|{ meters : "оборудован"
+    meters ||--o{ meter_readings : "показания"
+    contracts ||--o{ obligations : "обязательства"
+    obligations |o--o{ meter_readings : "закрывается"
+    obligations ||--o{ payment_receipts : "подтверждается"
+    files |o--o| meter_readings : "фото (photo_file_id)"
+    files ||--o| payment_receipts : "скан (file_id)"
+    users ||--o{ files : "загрузил"
+    users ||--o{ meter_readings : "передал"
+    users ||--o{ payment_receipts : "прислал"
+
+    users {
+        bigint id PK "NOT NULL"
+        bigint telegram_id UK "NOT NULL"
+        varchar full_name "NOT NULL, 200"
+        varchar phone "NULL, 20"
+        timestamptz pd_consent_at "NULL"
+        boolean is_blocked "NOT NULL, default false"
+        timestamptz created_at "NOT NULL"
+    }
+    properties {
+        bigint id PK "NOT NULL"
+        bigint landlord_id FK "NOT NULL → users"
+        varchar title "NOT NULL, 100"
+        varchar address "NOT NULL, 300"
+        enum kind "NOT NULL: apartment|room|house|commercial"
+        varchar timezone "NOT NULL"
+        timestamptz created_at "NOT NULL"
+    }
+    contracts {
+        bigint id PK "NOT NULL"
+        bigint property_id FK "NOT NULL → properties"
+        date starts_on "NOT NULL"
+        date ends_on "NULL"
+        numeric rent_amount "NOT NULL, (12,2)"
+        smallint pay_day "NOT NULL, 1..28"
+        smallint readings_day "NOT NULL, 1..28"
+        enum utilities_scheme "NOT NULL"
+        enum status "NOT NULL: draft|awaiting_tenant|active|finished|terminated"
+    }
+    contract_tenants {
+        bigint contract_id PK,FK "NOT NULL → contracts"
+        bigint tenant_id PK,FK "NOT NULL → users"
+        boolean is_responsible "NOT NULL"
+    }
+    invitations {
+        bigint id PK "NOT NULL"
+        bigint contract_id FK "NOT NULL → contracts"
+        varchar code UK "NOT NULL, 32"
+        timestamptz expires_at "NOT NULL (+72 ч)"
+        timestamptz used_at "NULL"
+    }
+    meters {
+        bigint id PK "NOT NULL"
+        bigint property_id FK "NOT NULL → properties"
+        enum kind "NOT NULL: cold_water|hot_water|electricity|gas|heat"
+        varchar title "NOT NULL, 60"
+        varchar serial_no UK "NULL, 40"
+        numeric tariff_rub "NOT NULL, (10,4)"
+        boolean is_active "NOT NULL"
+    }
+    obligations {
+        bigint id PK "NOT NULL"
+        bigint contract_id FK "NOT NULL, UK(contract_id, period, kind)"
+        date period "NOT NULL"
+        enum kind "NOT NULL: rent|utilities|meter_readings"
+        numeric amount "NULL, (12,2)"
+        date due_date "NOT NULL"
+        enum status "NOT NULL: planned|pending|overdue|done|done_late|cancelled"
+        timestamptz completed_at "NULL"
+    }
+    meter_readings {
+        bigint id PK "NOT NULL"
+        bigint meter_id FK "NOT NULL, UK(meter_id, period)"
+        bigint obligation_id FK "NULL → obligations"
+        date period "NOT NULL"
+        numeric value "NOT NULL, (12,3)"
+        numeric consumption "NOT NULL, (12,3)"
+        numeric amount "NOT NULL, (12,2)"
+        enum source "NOT NULL: photo|manual"
+        real confidence "NULL"
+        boolean is_anomaly "NOT NULL"
+        bigint photo_file_id FK,UK "NULL → files"
+        bigint submitted_by FK "NOT NULL → users"
+        timestamptz created_at "NOT NULL"
+    }
+    files {
+        bigint id PK "NOT NULL"
+        varchar storage_key UK "NOT NULL, 300"
+        enum kind "NOT NULL: meter_photo|receipt|utility_bill"
+        bigint uploaded_by FK "NOT NULL → users"
+        timestamptz uploaded_at "NOT NULL"
+    }
+    payment_receipts {
+        bigint id PK "NOT NULL"
+        bigint obligation_id FK "NOT NULL → obligations"
+        bigint file_id FK,UK "NOT NULL → files"
+        enum purpose "NOT NULL: rent|utilities"
+        text comment "NULL"
+        bigint submitted_by FK "NOT NULL → users"
+        timestamptz created_at "NOT NULL"
+    }
